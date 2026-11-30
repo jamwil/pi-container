@@ -18,8 +18,8 @@
 FROM node:24-bookworm-slim
 
 # Pin the agent version; update deliberately via:
-#   docker build --build-arg PI_VERSION=1.1.0 .
-ARG PI_VERSION=1.6.0
+#   docker build --build-arg PI_VERSION=1.7.0 .
+ARG PI_VERSION=1.7.0
 
 # Pin direnv (workspace env loader); apt's bookworm package (2.32) predates
 # support for plain .env files, so take the upstream static binary instead.
@@ -35,19 +35,24 @@ ENV PI_OFFLINE=true
 ENV PI_SKIP_VERSION_CHECK=true
 ENV PI_TELEMETRY=false
 
-# python3 lets the agent run ad-hoc analysis/scripts against workspace files.
-# Debian only ships a 'python3' binary; symlink 'python' -> 'python3' in
-# /usr/local/bin (earlier in PATH than /usr/bin) so scripts and the agent
-# can invoke plain 'python'.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash ca-certificates curl git python3 ripgrep \
-    && ln -s /usr/bin/python3 /usr/local/bin/python \
+    && apt-get install -y --no-install-recommends bash ca-certificates curl git ripgrep \
     && rm -rf /var/lib/apt/lists/* \
     # Nothing inside this container ever needs to change uid/gid, so strip
     # all setuid/setgid bits. Removes su, mount, umount, passwd, chsh, ...
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} + \
     # Fail the build if anything somehow kept its privileged bits.
     && ! find / -xdev -perm /6000 -type f | grep -q .
+
+# Install uv and a default Python outside $HOME, which is hidden by the
+# runtime tmpfs. Expose both python and python3 for ad-hoc scripts. uv uses its normal
+# writable per-user directory at runtime for any additional Python versions;
+# it discovers this preinstalled interpreter on PATH as a system Python.
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /usr/local/bin/
+ARG PYTHON_VERSION=3.15
+RUN UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_BIN_DIR=/usr/local/bin \
+      uv python install --default "${PYTHON_VERSION}" \
+    && rm -rf /root/.cache/uv
 
 # Pin the DuckDB CLI so the agent can run local analytical SQL directly
 # against parquet/csv/json/sqlite files in the workspace (no database server).
@@ -126,8 +131,8 @@ ENTRYPOINT ["pi-entrypoint"]
 #     --security-opt=no-new-privileges \  # never allow privilege escalation
 #     --init \                            # proper PID 1 / signal handling
 #     --read-only \                       # immutable root filesystem
-#     --tmpfs /tmp:rw,size=64m,exec \      # scratch space (node compile cache, ...)
-#     --tmpfs /home/node:rw,size=256m,uid=1000,gid=1000,mode=0700 \  # $HOME/.pi + duckdb extensions
+#     --tmpfs /tmp:rw,size=512m,exec \     # scratch space (node compile cache, ...)
+#     --tmpfs /home/node:rw,size=1g,exec,uid=1000,gid=1000,mode=0700 \  # pi state, uv tools/Python, duckdb extensions
 #     -v "$PWD:/workspace" \              # your project; the only persistent rw mount
 #     --env-file ./pi.env \                # OPENROUTER_API_KEY etc. (never bake secrets in)
 #     pi-agent
@@ -144,8 +149,8 @@ ENTRYPOINT ["pi-entrypoint"]
 #   docker run --rm -it \
 #     --user "$(id -u):$(id -g)" \
 #     --cap-drop=ALL --security-opt=no-new-privileges --init --read-only \
-#     --tmpfs /tmp:rw,size=64m,exec \
-#     --tmpfs /home/node:rw,size=256m,uid="$(id -u)",gid="$(id -g)",mode=0700 \
+#     --tmpfs /tmp:rw,size=512m,exec \
+#     --tmpfs /home/node:rw,size=1g,exec,uid="$(id -u)",gid="$(id -g)",mode=0700 \
 #     -v "$PWD:/workspace" --env-file ./pi.env pi-agent
 #
 # Notes:
@@ -163,6 +168,9 @@ ENTRYPOINT ["pi-entrypoint"]
 #     it for provider keys you don't want to keep in the workspace.
 #     NOTE: .envrc/.env content is evaluated as shell code at container
 #     start - only do this in workspaces you trust, and never commit secrets.
+#   * The home tmpfs needs exec so uv can run downloaded Python versions and
+#     tools. They and uv's cache are ephemeral and share its 1 GB limit;
+#     increase the limit if needed.
 #   * The tmpfs on /home/node makes agent state ephemeral. To persist pi's
 #     config/skills/sessions, either mount a named volume over /home/node
 #     (a named volume inherits /home/node's image ownership on first use, so
