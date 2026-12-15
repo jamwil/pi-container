@@ -19,7 +19,7 @@ FROM node:24-bookworm-slim
 
 # Pin the agent version; update deliberately via:
 #   docker build --build-arg PI_VERSION=1.7.0 .
-ARG PI_VERSION=1.7.0
+ARG PI_VERSION=1.8.0
 
 # Pin direnv (workspace env loader); apt's bookworm package (2.32) predates
 # support for plain .env files, so take the upstream static binary instead.
