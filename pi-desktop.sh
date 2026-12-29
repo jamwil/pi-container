@@ -5,8 +5,9 @@
 # layer maps bind-mount ownership for you, so the workspace mount just works
 # without matching your host uid.
 #
-# The workspace mounted into the container is your CURRENT directory, so you
-# can e.g.:  cd ~/code/myproject && /path/to/pi-desktop.sh
+# The workspace mounted into the container is your CURRENT directory, at
+# the same absolute path so Pi records the host project path in its sessions.
+# You can e.g.:  cd ~/code/myproject && /path/to/pi-desktop.sh
 # The image and ./pi.env (OPENROUTER_API_KEY etc.) are found next to this
 # script. pi.env is optional if your workspace carries its own environment:
 # a .envrc or plain .env at its root is auto-loaded by direnv (see
@@ -65,7 +66,8 @@ exec docker run --rm -it \
   --read-only \
   --tmpfs /tmp:rw,size=512m,exec \
   --tmpfs /home/node:rw,size=1g,exec,uid=1000,gid=1000,mode=0700 \
-  -v "$workspace:/workspace" \
+  -v "$workspace:$workspace" \
+  --workdir "$workspace" \
   -v "$data_dir:/home/node/.pi" \
   $env_args \
   "$image" \
